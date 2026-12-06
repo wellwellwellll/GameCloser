@@ -17,13 +17,18 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v3
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 8.7
       - name: Build debug APK
         shell: bash
-        run: gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+        run: |
+          {
+            set -x
+            java -version
+            echo "ANDROID_HOME=$ANDROID_HOME"
+            curl -sSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.7-bin.zip
+            unzip -q /tmp/gradle.zip -d /tmp
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+            /tmp/gradle-8.7/bin/gradle assembleDebug --no-daemon --stacktrace
+          } 2>&1 | tee build.log
       - uses: actions/upload-artifact@v4
         with:
           name: GameCloser-apk
@@ -35,8 +40,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p /tmp/out
-          cp build.log /tmp/out/build.log 2>/dev/null || true
-          tail -n 120 build.log > /tmp/out/build-tail.log 2>/dev/null || true
+          cp build.log /tmp/out/build.log 2>/dev/null || echo "no build.log" > /tmp/out/build.log
+          tail -n 120 /tmp/out/build.log > /tmp/out/build-tail.log
           cp app/build/outputs/apk/debug/app-debug.apk /tmp/out/ 2>/dev/null || true
           cd /tmp/out
           git init -q -b build-output
