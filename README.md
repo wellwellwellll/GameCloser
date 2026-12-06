@@ -1,33 +1,24 @@
 # Game Closer
 
-Tiny Android app (no dependencies) that gives game frontends two launchable "apps":
+Silent task killer for game frontends on Android handhelds. It gives your frontend two launchable "apps":
 
-- **Close Game** - force-stops the game that was last running.
-- **Close App** - fully force-stops the frontend itself.
+- **Close Game** - force-stops the app you selected (remembered until you change it).
+- **Close App** - force-stops the frontend itself.
 
-## Build without Android Studio
-Push this folder to a new GitHub repo. The included workflow (Actions tab > "Build APK") builds `app-debug.apk`; download it from the run's Artifacts. It is debug-signed and installs fine.
+Both are invisible (they never open Settings, never relaunch your frontend, never touch your screen layout).
 
-## Build with Android Studio
-1. Open this folder in Android Studio (Ladybug or newer). Let it sync (accept any AGP/Gradle upgrade prompt).
-2. Build > Build APK(s), or press Run with the handheld connected.
+## Requirements
+Android does not let normal apps force-stop other apps, so this needs one of:
+- **Shizuku** (recommended, no root): install it, start it with Wireless debugging, then tap "Grant Shizuku permission" in Game Closer.
+- **Root**: works automatically.
 
-## Set up on the device
-1. Install the APK and open **Game Closer**.
-2. Tap **Enable accessibility service** and turn on *Game Closer*.
-   - Android 13+ sideloaded apps: if the toggle is greyed out, go to Settings > Apps > Game Closer > (3-dot menu) > **Allow restricted settings**, then try again.
-3. Tap **Choose your frontend app** and pick Cocoon (or whichever frontend you use).
-4. Tap **Choose app to force close** and pick the app **Close Game** should kill (or *Auto-detect running game*). The choice is saved and remembered across app restarts and reboots until you change it.
-5. In the frontend, add **Close Game** and **Close App** as normal apps/shortcuts (bind them to a button/menu if your frontend allows).
+Without either, it falls back to a background-only kill, or (opt-in toggle) the old visible Settings method.
 
-## How closing works
-Order tried each time:
-1. **Root** (`su -c am force-stop`) if the device is rooted.
-2. **Accessibility**: opens the target app's App Info screen and taps *Force stop* then *OK* (this is a true force stop, no root needed).
-3. **Fallback**: `killBackgroundProcesses` (only works on background apps).
+## Setup
+1. Install the APK, open **Game Closer**.
+2. Step 1: grant Shizuku permission.
+3. Step 2: choose your frontend. Step 3: choose the app Close Game should kill (or Auto-detect).
+4. In your frontend, add **Close Game** and **Close App** as apps.
 
-If your system language isn't covered, add your language's "Force stop" text to `FORCE_STOP` in `KillerService.kt`.
-
-## Notes
-- If your frontend is also your home launcher, Android may immediately restart it after Close App. That is normal Android behavior.
-- Optional: grant Usage Access to improve detection of the last running game when the accessibility service was off.
+## Build
+Pushing to `main` builds the APK with GitHub Actions. The newest APK is on the `build-output` branch (`app-debug.apk`), along with the build log.

@@ -10,12 +10,11 @@ import android.os.Looper
 import java.util.concurrent.TimeUnit
 
 /**
- * Core logic. Tries, in order:
- *  1. Root:           su -c "am force-stop <pkg>"            (real force stop, if the device is rooted)
- *  2. Accessibility:  opens the app's Settings page and taps  (real force stop, no root needed)
- *                     "Force stop" + "OK"
- *  3. Fallback:       ActivityManager.killBackgroundProcesses (only works on background apps, so it is
- *                     unreliable for a game that is still in the foreground)
+ * Core logic. Closing an app is tried in this order:
+ *  1. Shizuku:  `am force-stop <pkg>` run with ADB privileges  (silent, real force stop)
+ *  2. Root:     `su -c am force-stop <pkg>`                     (silent, real force stop)
+ *  3. Optional: drive the Settings "Force stop" button via accessibility (visible, OFF by default)
+ *  4. Fallback: killBackgroundProcesses (only works on background apps)
  */
 object Killer {
     private val main = Handler(Looper.getMainLooper())
@@ -37,6 +36,13 @@ object Killer {
         prefs(ctx).edit().apply { if (pkg == null) remove("target") else putString("target", pkg) }.apply()
     }
 
+    /** Whether the visible Settings-screen method may be used when Shizuku/root are unavailable. */
+    fun settingsFallback(ctx: Context): Boolean = prefs(ctx).getBoolean("settings_fallback", false)
+
+    fun setSettingsFallback(ctx: Context, on: Boolean) {
+        prefs(ctx).edit().putBoolean("settings_fallback", on).apply()
+    }
+
     fun label(ctx: Context, pkg: String): String = try {
         val pm = ctx.packageManager
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
@@ -53,7 +59,6 @@ object Killer {
     fun isCandidate(ctx: Context, pkg: String): Boolean {
         if (pkg == ctx.packageName || pkg == frontend(ctx) || pkg in NEVER_TARGET) return false
         if (pkg == homePackage(ctx)) return false
-        // Must be a user-launchable app (filters out keyboards, system overlays, etc.)
         return ctx.packageManager.getLaunchIntentForPackage(pkg) != null
     }
 
@@ -75,8 +80,8 @@ object Killer {
         null
     }
 
-    /** Closes the current game. [done] is always called on the main thread. */
-    fun closeGame(ctx: Context, explicitPkg: String?, done: (String) -> Unit) {
+    /** Closes the selected (or auto-detected) game. [done] is called on the main thread: (success, message). */
+    fun closeGame(ctx: Context, explicitPkg: String?, done: (Boolean, String) -> Unit) {
         val app = ctx.applicationContext
         val pkg = explicitPkg?.takeIf { it.isNotBlank() }
             ?: target(app)
@@ -84,51 +89,53 @@ object Killer {
             ?: usageForeground(app)
 
         if (pkg == null || !PKG_REGEX.matches(pkg)) {
-            done("No running game found. Make sure the accessibility service is enabled.")
+            done(false, "No app to close. Pick one in Game Closer (step 3).")
             return
         }
-        forceStop(app, pkg) { verified ->
+        forceStop(app, pkg) { ok ->
             lastForeground = null
-            val name = label(app, pkg)
-            done(if (verified) "Closed $name" else "Sent close request to $name (enable the accessibility service for a reliable close)")
+            done(ok, if (ok) "Closed ${label(app, pkg)}" else failMessage(app, pkg))
         }
     }
 
     /** Fully closes the frontend app chosen in the setup screen. */
-    fun closeFrontend(ctx: Context, explicitPkg: String?, done: (String) -> Unit) {
+    fun closeFrontend(ctx: Context, explicitPkg: String?, done: (Boolean, String) -> Unit) {
         val app = ctx.applicationContext
         val pkg = explicitPkg?.takeIf { it.isNotBlank() } ?: frontend(app)
         if (pkg == null || !PKG_REGEX.matches(pkg)) {
-            done("No frontend chosen. Open Game Closer and pick one.")
+            done(false, "No frontend chosen. Open Game Closer and pick one.")
             return
         }
-        forceStop(app, pkg) { verified ->
-            val name = label(app, pkg)
-            done(if (verified) "Closed $name" else "Sent close request to $name")
+        forceStop(app, pkg) { ok ->
+            done(ok, if (ok) "Closed ${label(app, pkg)}" else failMessage(app, pkg))
         }
     }
 
-    /** cb(true) = a real force stop was performed; cb(false) = best effort only. */
+    private fun failMessage(app: Context, pkg: String) =
+        "Couldn't fully close ${label(app, pkg)}. Start Shizuku and grant it to Game Closer."
+
+    /** cb(true) = a real force stop was performed. */
     fun forceStop(app: Context, pkg: String, cb: (Boolean) -> Unit) {
         Thread {
-            if (tryRoot(pkg)) {
+            val cmd = "am force-stop $pkg"
+            if ((ShizukuShell.ready() && ShizukuShell.exec(cmd)) || tryRoot(cmd)) {
                 main.post { cb(true) }
                 return@Thread
             }
             main.post {
-                val am = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
                 try {
-                    am.killBackgroundProcesses(pkg)
+                    (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)
+                        .killBackgroundProcesses(pkg)
                 } catch (_: Exception) {
                 }
                 val svc = KillerService.instance
-                if (svc != null) svc.forceStopViaSettings(pkg, cb) else cb(false)
+                if (settingsFallback(app) && svc != null) svc.forceStopViaSettings(pkg, cb) else cb(false)
             }
         }.start()
     }
 
-    private fun tryRoot(pkg: String): Boolean = try {
-        val p = Runtime.getRuntime().exec(arrayOf("su", "-c", "am force-stop $pkg"))
+    private fun tryRoot(cmd: String): Boolean = try {
+        val p = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
         if (p.waitFor(4, TimeUnit.SECONDS)) {
             p.exitValue() == 0
         } else {

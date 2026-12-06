@@ -5,20 +5,19 @@ import android.os.Bundle
 import android.widget.Toast
 
 /**
- * Invisible activity. Add "Close Game" as an app in your frontend.
- * Optional extra: "package" = package name of the game to close (otherwise auto-detected).
+ * Invisible: finishes immediately, the work runs in the background.
+ * Add "Close Game" as an app in your frontend.
+ * Optional extra: "package" = package name of the app to close (otherwise the saved selection is used).
  */
 class CloseGameActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val explicit = intent.getStringExtra("package")
-        Killer.closeGame(this, explicit) { msg ->
-            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-            // Land back in the frontend (started from a foreground activity, so it is allowed)
-            Killer.frontend(this)
-                ?.let { packageManager.getLaunchIntentForPackage(it) }
-                ?.let { startActivity(it) }
-            finishAndRemoveTask()
+        val app = applicationContext
+        Killer.closeGame(app, intent.getStringExtra("package")) { ok, msg ->
+            // Silent on success; only speak up if something went wrong.
+            if (!ok) Toast.makeText(app, msg, Toast.LENGTH_LONG).show()
         }
+        finishAndRemoveTask()
+        overridePendingTransition(0, 0)
     }
 }

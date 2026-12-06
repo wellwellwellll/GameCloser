@@ -10,14 +10,26 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import rikka.shizuku.Shizuku
 
 class MainActivity : Activity() {
-    private lateinit var status: TextView
+    private lateinit var shizukuStatus: TextView
     private lateinit var frontendLabel: TextView
     private lateinit var targetLabel: TextView
+    private lateinit var fallbackButton: Button
+
+    private val permListener = Shizuku.OnRequestPermissionResultListener { _, _ ->
+        runOnUiThread { refresh() }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        try {
+            Shizuku.addRequestPermissionResultListener(permListener)
+        } catch (_: Throwable) {
+        }
+
         val pad = (16 * resources.displayMetrics.density).toInt()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -36,34 +48,60 @@ class MainActivity : Activity() {
         }
 
         text("Game Closer", 26f)
-        status = text("")
-        button("1. Enable accessibility service") {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+
+        shizukuStatus = text("")
+        button("1. Grant Shizuku permission") {
+            if (ShizukuShell.ready()) {
+                Toast.makeText(this, "Already granted", Toast.LENGTH_SHORT).show()
+            } else {
+                ShizukuShell.requestPermission(1001)
+                if (ShizukuShell.state().startsWith("NOT RUNNING")) {
+                    packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                        ?.let { startActivity(it) }
+                        ?: Toast.makeText(this, "Install the Shizuku app first", Toast.LENGTH_LONG).show()
+                }
+            }
+            refresh()
         }
+
         frontendLabel = text("")
         button("2. Choose your frontend app") {
             pickApp("Which app is your frontend?", offerAuto = false) { pkg ->
                 Killer.prefs(this).edit().putString("frontend", pkg).apply()
             }
         }
+
         targetLabel = text("")
         button("3. Choose app to force close") {
             pickApp("Which app should \"Close Game\" close?", offerAuto = true) { pkg ->
                 Killer.setTarget(this, pkg)
             }
         }
+
         button("Test: close selected app") {
-            startActivity(Intent(this, CloseGameActivity::class.java))
+            Killer.closeGame(this, null) { _, msg -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
         }
         button("Test: close frontend app") {
-            startActivity(Intent(this, CloseAppActivity::class.java))
+            Killer.closeFrontend(this, null) { _, msg -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
         }
+
+        text("Optional / advanced", 18f)
+        fallbackButton = button("") {
+            Killer.setSettingsFallback(this, !Killer.settingsFallback(this))
+            refresh()
+        }
+        button("Accessibility settings (only for the fallback / auto-detect)") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+
         text(
             "How to use:\n" +
-                "- In your frontend, add two apps: \"Close Game\" and \"Close App\" (both are in the app list).\n" +
-                "- \"Close Game\" force-stops the app you chose in step 3 (or auto-detects the last running game if you chose Auto-detect). Your choice is remembered until you change it.\n" +
-                "- \"Close App\" fully force-stops the frontend.\n\n" +
-                "Rooted devices skip the accessibility step and use a real root force stop.\n\n" +
+                "- Install Shizuku, start it (Wireless debugging), then tap step 1 here. Rooted devices work without Shizuku.\n" +
+                "- In your frontend, add two apps: \"Close Game\" and \"Close App\".\n" +
+                "- \"Close Game\" silently force-stops the app from step 3 (remembered until you change it).\n" +
+                "- \"Close App\" silently force-stops your frontend.\n" +
+                "- Both are invisible and never open Settings or change your screens.\n\n" +
+                "If your frontend is also your home launcher, Android may restart it right after Close App.\n\n" +
                 "Intents for frontends that support them:\n" +
                 "  com.gamecloser.app.CLOSE_GAME\n" +
                 "  com.gamecloser.app.CLOSE_FRONTEND\n" +
@@ -73,21 +111,27 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
+    override fun onDestroy() {
+        try {
+            Shizuku.removeRequestPermissionResultListener(permListener)
+        } catch (_: Throwable) {
+        }
+        super.onDestroy()
+    }
+
     override fun onResume() {
         super.onResume()
         refresh()
     }
 
     private fun refresh() {
-        status.text = if (KillerService.instance != null) {
-            "Accessibility service: ON"
-        } else {
-            "Accessibility service: OFF (needed for a reliable close on non-rooted devices)"
-        }
+        shizukuStatus.text = "Shizuku: " + ShizukuShell.state()
         val fe = Killer.frontend(this)
         frontendLabel.text = "Frontend: " + (fe?.let { "${Killer.label(this, it)} ($it)" } ?: "not chosen")
         val tg = Killer.target(this)
         targetLabel.text = "App to close: " + (tg?.let { "${Killer.label(this, it)} ($it)" } ?: "Auto-detect running game")
+        fallbackButton.text = "Settings-screen fallback (flashes Settings): " +
+            if (Killer.settingsFallback(this)) "ON" else "OFF"
     }
 
     /** Shows a list of launchable apps. [onPick] gets the package, or null if "Auto-detect" was chosen. */

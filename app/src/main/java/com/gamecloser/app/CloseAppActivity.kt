@@ -5,16 +5,18 @@ import android.os.Bundle
 import android.widget.Toast
 
 /**
- * Invisible activity. Add "Close App" as an app in your frontend.
- * Fully force-stops the frontend chosen in Game Closer (or the "package" extra if given).
+ * Invisible: finishes immediately, the work runs in the background.
+ * Add "Close App" as an app in your frontend. Fully force-stops the frontend chosen in Game Closer
+ * (or the "package" extra if given).
  */
 class CloseAppActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val explicit = intent.getStringExtra("package")
-        Killer.closeFrontend(this, explicit) { msg ->
-            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-            finishAndRemoveTask()
+        val app = applicationContext
+        Killer.closeFrontend(app, intent.getStringExtra("package")) { ok, msg ->
+            if (!ok) Toast.makeText(app, msg, Toast.LENGTH_LONG).show()
         }
+        finishAndRemoveTask()
+        overridePendingTransition(0, 0)
     }
 }

@@ -2,19 +2,18 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Normal permission: lets us kill apps that are in the background. -->
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
-    <!-- Optional: used only as a fallback to guess which game was last running. -->
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
-    <!-- Needed so the "choose your frontend" picker can list launchable apps. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <package android:name="moe.shizuku.privileged.api" />
     </queries>
 
     <application
@@ -34,33 +33,34 @@
             </intent-filter>
         </activity>
 
-        <!-- Launcher entry #1: closes the current game -->
+        <!-- Launcher entry #1: silently closes the selected app/game -->
         <activity
             android:name=".CloseGameActivity"
             android:excludeFromRecents="true"
             android:exported="true"
             android:label="Close Game"
+            android:noHistory="true"
             android:taskAffinity=""
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- For frontends that can fire custom intents -->
             <intent-filter>
                 <action android:name="com.gamecloser.app.CLOSE_GAME" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 
-        <!-- Launcher entry #2: fully closes the frontend app -->
+        <!-- Launcher entry #2: silently and fully closes the frontend app -->
         <activity
             android:name=".CloseAppActivity"
             android:excludeFromRecents="true"
             android:exported="true"
             android:label="Close App"
+            android:noHistory="true"
             android:taskAffinity=""
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -71,6 +71,16 @@
             </intent-filter>
         </activity>
 
+        <!-- Required by Shizuku -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <!-- Optional: auto-detect the running game / visible Settings fallback -->
         <service
             android:name=".KillerService"
             android:exported="true"
