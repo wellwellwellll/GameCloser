@@ -2,7 +2,11 @@ name: Build APK
 
 on:
   push:
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -18,8 +22,24 @@ jobs:
         with:
           gradle-version: 8.7
       - name: Build debug APK
-        run: gradle assembleDebug --no-daemon
+        shell: bash
+        run: gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
       - uses: actions/upload-artifact@v4
         with:
           name: GameCloser-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish log and APK to build-output branch
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/out
+          cp build.log /tmp/out/build.log 2>/dev/null || true
+          tail -n 120 build.log > /tmp/out/build-tail.log 2>/dev/null || true
+          cp app/build/outputs/apk/debug/app-debug.apk /tmp/out/ 2>/dev/null || true
+          cd /tmp/out
+          git init -q -b build-output
+          git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "build output"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}" build-output
