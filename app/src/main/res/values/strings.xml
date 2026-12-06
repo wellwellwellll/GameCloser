@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Game Closer</string>
+    <string name="a11y_desc">Lets Game Closer open an app\'s Settings page and press Force stop for you, so games and frontends can be closed fully. It only does this when you trigger Close Game or Close App.</string>
+</resources>
