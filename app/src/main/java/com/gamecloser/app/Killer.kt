@@ -1,29 +1,25 @@
 package com.gamecloser.app
 
 import android.app.ActivityManager
-import android.app.usage.UsageEvents
-import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import java.util.concurrent.TimeUnit
 
 /**
- * Core logic. Closing an app is tried in this order:
- *  1. Shizuku:  `am force-stop <pkg>` run with ADB privileges  (silent, real force stop)
- *  2. Root:     `su -c am force-stop <pkg>`                     (silent, real force stop)
- *  3. Optional: drive the Settings "Force stop" button via accessibility (visible, OFF by default)
- *  4. Fallback: killBackgroundProcesses (only works on background apps)
+ * Closes apps silently. Privileged command execution is tried in this order:
+ *  1. AYN firmware service "PServerBinder" (no setup needed on AYN Odin/Thor)
+ *  2. Root via `su`
+ * and the command is `am force-stop <pkg>`, followed by a check that the process is really gone.
+ * If neither is available it can only do a background-only kill, which is unreliable.
  */
 object Killer {
     private val main = Handler(Looper.getMainLooper())
     private val PKG_REGEX = Regex("^[A-Za-z0-9_.]+$")
     private val NEVER_TARGET = setOf("com.android.settings", "com.android.systemui", "android")
-
-    /** Last non-system, non-frontend app seen in the foreground. Set by KillerService. */
-    @Volatile
-    var lastForeground: String? = null
+    private val RESUMED_REGEX = Regex("""ActivityRecord\{[0-9a-f]+ u\d+ ([A-Za-z0-9_.]+)/""")
 
     fun prefs(ctx: Context) = ctx.getSharedPreferences("cfg", Context.MODE_PRIVATE)
 
@@ -36,13 +32,6 @@ object Killer {
         prefs(ctx).edit().apply { if (pkg == null) remove("target") else putString("target", pkg) }.apply()
     }
 
-    /** Whether the visible Settings-screen method may be used when Shizuku/root are unavailable. */
-    fun settingsFallback(ctx: Context): Boolean = prefs(ctx).getBoolean("settings_fallback", false)
-
-    fun setSettingsFallback(ctx: Context, on: Boolean) {
-        prefs(ctx).edit().putBoolean("settings_fallback", on).apply()
-    }
-
     fun label(ctx: Context, pkg: String): String = try {
         val pm = ctx.packageManager
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
@@ -50,99 +39,92 @@ object Killer {
         pkg
     }
 
+    fun accessState(): String =
+        if (PServer.available()) "AYN PServer found (no setup needed)"
+        else "AYN PServer not found - will try root. Without either, apps can't be closed silently."
+
     private fun homePackage(ctx: Context): String? {
         val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         return ctx.packageManager.resolveActivity(i, 0)?.activityInfo?.packageName
     }
 
-    /** True if [pkg] looks like a game/emulator we are allowed to treat as "the current game". */
-    fun isCandidate(ctx: Context, pkg: String): Boolean {
+    private fun isCandidate(ctx: Context, pkg: String): Boolean {
         if (pkg == ctx.packageName || pkg == frontend(ctx) || pkg in NEVER_TARGET) return false
         if (pkg == homePackage(ctx)) return false
         return ctx.packageManager.getLaunchIntentForPackage(pkg) != null
     }
 
-    @Suppress("DEPRECATION")
-    private fun usageForeground(ctx: Context): String? = try {
-        val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-        val now = System.currentTimeMillis()
-        val events = usm.queryEvents(now - TimeUnit.HOURS.toMillis(6), now)
-        val e = UsageEvents.Event()
-        var last: String? = null
-        while (events.hasNextEvent()) {
-            events.getNextEvent(e)
-            if (e.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND && isCandidate(ctx, e.packageName)) {
-                last = e.packageName
-            }
+    /** Runs a command as root. null = no privileged backend available. */
+    private fun privileged(cmd: String): String? {
+        PServer.exec(cmd)?.let { return it }
+        return try {
+            val p = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().readText().trim()
+            if (p.waitFor(4, TimeUnit.SECONDS)) out else { p.destroy(); null }
+        } catch (e: Exception) {
+            null
         }
-        last
-    } catch (e: Exception) {
-        null
     }
 
-    /** Closes the selected (or auto-detected) game. [done] is called on the main thread: (success, message). */
+    /** Best-effort: foreground apps on every display that are not us, the frontend or the launcher. */
+    private fun detectRunning(ctx: Context): List<String> {
+        val out = privileged("dumpsys activity activities") ?: return emptyList()
+        return out.lineSequence()
+            .filter { "ResumedActivity" in it }
+            .mapNotNull { RESUMED_REGEX.find(it)?.groupValues?.get(1) }
+            .distinct()
+            .filter { isCandidate(ctx, it) }
+            .toList()
+    }
+
+    /** Force-stops [pkg] and verifies the process is gone. Blocking. */
+    private fun forceStopNow(app: Context, pkg: String): Boolean {
+        val out = privileged("am force-stop $pkg; pidof $pkg")
+        if (out != null) return out.isBlank()
+        try {
+            (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).killBackgroundProcesses(pkg)
+        } catch (_: Exception) {
+        }
+        return false
+    }
+
+    /** Closes the selected (or auto-detected) game. [done] runs on the main thread: (success, message). */
     fun closeGame(ctx: Context, explicitPkg: String?, done: (Boolean, String) -> Unit) {
         val app = ctx.applicationContext
-        val pkg = explicitPkg?.takeIf { it.isNotBlank() }
-            ?: target(app)
-            ?: lastForeground?.takeIf { isCandidate(app, it) }
-            ?: usageForeground(app)
-
-        if (pkg == null || !PKG_REGEX.matches(pkg)) {
-            done(false, "No app to close. Pick one in Game Closer (step 3).")
-            return
-        }
-        forceStop(app, pkg) { ok ->
-            lastForeground = null
-            done(ok, if (ok) "Closed ${label(app, pkg)}" else failMessage(app, pkg))
-        }
+        Thread {
+            val chosen = explicitPkg?.takeIf { it.isNotBlank() } ?: target(app)
+            val pkgs = if (chosen != null) listOf(chosen) else detectRunning(app)
+            finish(app, pkgs, "No app to close. Pick one in Game Closer (step 3).", done)
+        }.start()
     }
 
     /** Fully closes the frontend app chosen in the setup screen. */
     fun closeFrontend(ctx: Context, explicitPkg: String?, done: (Boolean, String) -> Unit) {
         val app = ctx.applicationContext
-        val pkg = explicitPkg?.takeIf { it.isNotBlank() } ?: frontend(app)
-        if (pkg == null || !PKG_REGEX.matches(pkg)) {
-            done(false, "No frontend chosen. Open Game Closer and pick one.")
-            return
-        }
-        forceStop(app, pkg) { ok ->
-            done(ok, if (ok) "Closed ${label(app, pkg)}" else failMessage(app, pkg))
-        }
-    }
-
-    private fun failMessage(app: Context, pkg: String) =
-        "Couldn't fully close ${label(app, pkg)}. Start Shizuku and grant it to Game Closer."
-
-    /** cb(true) = a real force stop was performed. */
-    fun forceStop(app: Context, pkg: String, cb: (Boolean) -> Unit) {
         Thread {
-            val cmd = "am force-stop $pkg"
-            if ((ShizukuShell.ready() && ShizukuShell.exec(cmd)) || tryRoot(cmd)) {
-                main.post { cb(true) }
-                return@Thread
-            }
-            main.post {
-                try {
-                    (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)
-                        .killBackgroundProcesses(pkg)
-                } catch (_: Exception) {
-                }
-                val svc = KillerService.instance
-                if (settingsFallback(app) && svc != null) svc.forceStopViaSettings(pkg, cb) else cb(false)
-            }
+            val pkg = explicitPkg?.takeIf { it.isNotBlank() } ?: frontend(app)
+            finish(app, listOfNotNull(pkg), "No frontend chosen. Open Game Closer and pick one.", done)
         }.start()
     }
 
-    private fun tryRoot(cmd: String): Boolean = try {
-        val p = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
-        if (p.waitFor(4, TimeUnit.SECONDS)) {
-            p.exitValue() == 0
-        } else {
-            p.destroy()
-            false
+    private fun finish(app: Context, pkgs: List<String>, emptyMsg: String, done: (Boolean, String) -> Unit) {
+        val valid = pkgs.filter { PKG_REGEX.matches(it) }
+        if (valid.isEmpty()) {
+            main.post { done(false, emptyMsg) }
+            return
         }
-    } catch (e: Exception) {
-        false
+        val failed = valid.filterNot { forceStopNow(app, it) }
+        main.post {
+            if (failed.isEmpty()) {
+                done(true, "Closed " + valid.joinToString { label(app, it) })
+            } else {
+                done(false, "Couldn't fully close " + failed.joinToString { label(app, it) } + ". " + accessState())
+            }
+        }
+    }
+
+    /** Ends our own process so Game Closer never lingers as a "running app" in the frontend. */
+    fun exitSoon(delayMs: Long) {
+        main.postDelayed({ Process.killProcess(Process.myPid()) }, delayMs)
     }
 }
