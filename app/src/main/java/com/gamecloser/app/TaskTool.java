@@ -6,7 +6,6 @@ import android.os.IBinder;
 
 import java.lang.reflect.Method;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Helper that runs as root OUTSIDE the app, started through app_process with this APK on the classpath:
@@ -16,8 +15,8 @@ import java.util.concurrent.TimeUnit;
  *   list                                   recent tasks, most recently used first: "taskId|package|display"
  *   remove <pkg>                           delete every Recents entry of the package
  *   close <pkg> [frontendPkg [component]]  one-shot close in a single JVM start:
- *       1. make sure the frontend is in front on the SAME display as the app (move its task there, or
- *          launch it there if it has none) so the system launcher never shows when the app dies
+ *       1. if the frontend already has a window on the SAME display as the app, raise it above the app
+ *          (never moves anything between screens) so the system launcher doesn't show when the app dies
  *       2. force-stop the app
  *       3. remove the app's Recents entries
  */
@@ -43,7 +42,6 @@ public final class TaskTool {
             } else if (args[0].equals("close") && args.length > 1) {
                 String pkg = args[1];
                 String front = args.length > 2 ? args[2] : null;
-                String component = args.length > 3 ? args[3] : null;
 
                 if (front != null) {
                     int gameDisplay = -1;
@@ -65,9 +63,8 @@ public final class TaskTool {
                             }
                         }
                     }
-                    if (!fronted && gameDisplay >= 0 && component != null) {
-                        System.out.println("front launch rc=" + launchOnDisplay(component, gameDisplay));
-                    }
+                    // Never launch or move the frontend to another screen: screens stay exactly as they are.
+                    if (!fronted) System.out.println("frontend has no window on the game's screen; left untouched");
                 }
 
                 System.out.println("force=" + (forceStop(pkg) ? "ok" : "fail"));
@@ -76,20 +73,6 @@ public final class TaskTool {
         } catch (Throwable e) {
             System.out.println("ERR " + e);
             if (e.getCause() != null) System.out.println("CAUSE " + e.getCause());
-        }
-    }
-
-    /** Brings [component] to the front on [display] without waiting for the app to finish starting. */
-    private static int launchOnDisplay(String component, int display) {
-        try {
-            Process p = new ProcessBuilder(
-                    "am", "start", "-f", "0x20000", "--display", String.valueOf(display), "-n", component)
-                    .redirectErrorStream(true).start();
-            // drain output so the process can't block
-            while (p.getInputStream().read() != -1) { /* discard */ }
-            return p.waitFor(3, TimeUnit.SECONDS) ? p.exitValue() : -2;
-        } catch (Throwable e) {
-            return -1;
         }
     }
 

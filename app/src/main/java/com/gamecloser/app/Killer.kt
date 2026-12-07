@@ -105,13 +105,7 @@ object Killer {
     private fun forceStopNow(app: Context, pkg: String, front: String?): Boolean {
         // Fast path: ONE root run does: frontend to front -> force-stop -> remove Recents cards.
         val frontPkg = front?.takeIf { it != pkg && PKG_REGEX.matches(it) }
-        val comp = frontPkg?.let {
-            app.packageManager.getLaunchIntentForPackage(it)?.component?.flattenToShortString()
-        }
-        val out = taskTool(
-            app,
-            "close $pkg" + (frontPkg?.let { " $it" } ?: "") + (comp?.let { " '$it'" } ?: "")
-        )
+        val out = taskTool(app, "close $pkg" + (frontPkg?.let { " $it" } ?: ""))
         if (out != null && "force=ok" in out) {
             RecentFg.remove(app, pkg)
             return true
