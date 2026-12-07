@@ -58,11 +58,17 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
 
-        button("Test: close selected app") {
-            Killer.closeGame(this, null) { _, _ -> }
+        button("Close selected app now") {
+            Killer.closeGame(this, null) { _, _ ->
+                finishAndRemoveTask()
+                Killer.exitNow()
+            }
         }
-        button("Test: close frontend app") {
-            Killer.closeFrontend(this, null) { _, _ -> }
+        button("Close frontend now") {
+            Killer.closeFrontend(this, null) { _, _ ->
+                finishAndRemoveTask()
+                Killer.exitNow()
+            }
         }
 
         button("Diagnostics (shows what the last close did)") {

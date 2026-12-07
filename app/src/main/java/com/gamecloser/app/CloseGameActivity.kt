@@ -14,7 +14,7 @@ class CloseGameActivity : Activity() {
         super.onCreate(savedInstanceState)
         Killer.exitSoon(6000) // safety net in case a command hangs
         Killer.closeGame(applicationContext, intent.getStringExtra("package")) { _, _ ->
-            Killer.exitSoon(0)
+            Killer.exitNow()
         }
         finishAndRemoveTask()
         overridePendingTransition(0, 0)

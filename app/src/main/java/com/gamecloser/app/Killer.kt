@@ -181,6 +181,12 @@ object Killer {
             "=== Probe ===\n$live\n=== Last close run ===\n$last"
     }
 
+    /** Task-kills Game Closer right now (its accessibility watcher runs in a separate process and survives). */
+    fun exitNow() {
+        Process.killProcess(Process.myPid())
+        System.exit(0)
+    }
+
     /** Ends our own process so Game Closer never lingers as a "running app" in the frontend. */
     fun exitSoon(delayMs: Long) {
         main.postDelayed({ Process.killProcess(Process.myPid()) }, delayMs)
