@@ -72,8 +72,10 @@ public final class TaskTool {
                     if (!fronted) System.out.println("frontend has no window on the game's screen; left untouched");
                 }
 
-                System.out.println("force=" + (forceStop(pkg) ? "ok" : "fail"));
+                // Remove the window FIRST, like the app exiting itself: whatever is underneath (the frontend)
+                // is revealed immediately. Only then kill what is left of the process.
                 removeTasks(iface, atm, tasks, pkg);
+                System.out.println("force=" + (forceStop(pkg) ? "ok" : "fail"));
             }
         } catch (Throwable e) {
             System.out.println("ERR " + e);
