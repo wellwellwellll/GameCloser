@@ -10,7 +10,6 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 
 class MainActivity : Activity() {
     private lateinit var accessLabel: TextView
@@ -60,10 +59,10 @@ class MainActivity : Activity() {
         }
 
         button("Test: close selected app") {
-            Killer.closeGame(this, null) { _, msg -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+            Killer.closeGame(this, null) { _, _ -> }
         }
         button("Test: close frontend app") {
-            Killer.closeFrontend(this, null) { _, msg -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+            Killer.closeFrontend(this, null) { _, _ -> }
         }
 
         button("Diagnostics (shows what the last close did)") {

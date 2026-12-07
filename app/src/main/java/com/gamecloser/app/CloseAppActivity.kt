@@ -2,24 +2,18 @@ package com.gamecloser.app
 
 import android.app.Activity
 import android.os.Bundle
-import android.widget.Toast
 
 /**
- * Invisible: finishes immediately, the work runs in the background, then Game Closer's process exits.
- * Add "Close App" as an app in your frontend. Fully force-stops the frontend chosen in Game Closer
- * (or the "package" extra if given).
+ * Invisible and silent. Fully force-stops the frontend chosen in Game Closer (or the "package" extra),
+ * then kills Game Closer's own process the instant the command finishes. No notifications.
+ * Add "Close App" as an app in your frontend.
  */
 class CloseAppActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val app = applicationContext
-        Killer.closeFrontend(app, intent.getStringExtra("package")) { ok, msg ->
-            if (ok) {
-                Killer.exitSoon(0)
-            } else {
-                Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
-                Killer.exitSoon(2200)
-            }
+        Killer.exitSoon(6000) // safety net in case a command hangs
+        Killer.closeFrontend(applicationContext, intent.getStringExtra("package")) { _, _ ->
+            Killer.exitSoon(0)
         }
         finishAndRemoveTask()
         overridePendingTransition(0, 0)
