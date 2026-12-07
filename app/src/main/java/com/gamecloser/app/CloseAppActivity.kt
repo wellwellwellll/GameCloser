@@ -15,10 +15,10 @@ class CloseAppActivity : Activity() {
         val app = applicationContext
         Killer.closeFrontend(app, intent.getStringExtra("package")) { ok, msg ->
             if (ok) {
-                Killer.exitSoon(100)
+                Killer.exitSoon(0)
             } else {
-                Toast.makeText(app, msg, Toast.LENGTH_LONG).show()
-                Killer.exitSoon(4000)
+                Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+                Killer.exitSoon(2200)
             }
         }
         finishAndRemoveTask()

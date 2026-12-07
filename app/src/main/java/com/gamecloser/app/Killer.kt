@@ -9,17 +9,20 @@ import android.os.Process
 import java.util.concurrent.TimeUnit
 
 /**
- * Closes apps silently. Privileged command execution is tried in this order:
+ * Closes apps silently using root-level commands. Command execution backends, in order:
  *  1. AYN firmware service "PServerBinder" (no setup needed on AYN Odin/Thor)
  *  2. Root via `su`
- * and the command is `am force-stop <pkg>`, followed by a check that the process is really gone.
- * If neither is available it can only do a background-only kill, which is unreliable.
+ *
+ * Closing an app = `am force-stop` + kill any leftover process + remove its cards from Recents
+ * (done by [TaskTool], a helper that runs as root outside the app).
  */
 object Killer {
     private val main = Handler(Looper.getMainLooper())
     private val PKG_REGEX = Regex("^[A-Za-z0-9_.]+$")
     private val NEVER_TARGET = setOf("com.android.settings", "com.android.systemui", "android")
     private val RESUMED_REGEX = Regex("""ActivityRecord\{[0-9a-f]+ u\d+ ([A-Za-z0-9_.]+)/""")
+
+    private val log = StringBuilder()
 
     fun prefs(ctx: Context) = ctx.getSharedPreferences("cfg", Context.MODE_PRIVATE)
 
@@ -54,47 +57,76 @@ object Killer {
         return ctx.packageManager.getLaunchIntentForPackage(pkg) != null
     }
 
-    /** Runs a command as root. null = no privileged backend available. */
+    /** Runs a command as root. null = no privileged backend answered. Everything is logged. */
     private fun privileged(cmd: String): String? {
-        PServer.exec(cmd)?.let { return it }
-        return try {
-            val p = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
-            val out = p.inputStream.bufferedReader().readText().trim()
-            if (p.waitFor(4, TimeUnit.SECONDS)) out else { p.destroy(); null }
-        } catch (e: Exception) {
-            null
+        var result = PServer.exec(cmd)
+        var via = "PServer"
+        if (result == null) {
+            via = "su"
+            result = try {
+                val p = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
+                val out = p.inputStream.bufferedReader().readText().trim()
+                if (p.waitFor(4, TimeUnit.SECONDS)) out else { p.destroy(); null }
+            } catch (e: Exception) {
+                null
+            }
         }
+        log.append("[").append(via).append("] $ ").append(cmd).append('\n')
+            .append(result?.take(1500) ?: "<no answer>").append('\n')
+        return result
     }
 
-    /** Best-effort: foreground apps on every display that are not us, the frontend or the launcher. */
+    /** Runs our TaskTool helper as root (list / remove <pkg>). */
+    private fun taskTool(app: Context, args: String): String? {
+        val apk = app.applicationInfo.sourceDir
+        return privileged("CLASSPATH='$apk' /system/bin/app_process /system/bin com.gamecloser.app.TaskTool $args 2>&1")
+    }
+
+    /** The most recently used app that isn't us, the frontend or the launcher. */
     private fun detectRunning(ctx: Context): List<String> {
-        val out = privileged("dumpsys activity activities") ?: return emptyList()
+        taskTool(ctx, "list")?.lineSequence()
+            ?.mapNotNull { it.split('|').getOrNull(1) }
+            ?.firstOrNull { isCandidate(ctx, it) }
+            ?.let { return listOf(it) }
+
+        // Fallback: ask the window manager which activities are resumed.
+        val out = privileged("dumpsys activity activities | grep -i resumed") ?: return emptyList()
         return out.lineSequence()
-            .filter { "ResumedActivity" in it }
             .mapNotNull { RESUMED_REGEX.find(it)?.groupValues?.get(1) }
             .distinct()
             .filter { isCandidate(ctx, it) }
             .toList()
     }
 
-    /** Force-stops [pkg] and verifies the process is gone. Blocking. */
+    /** Force-stops [pkg], makes sure no process is left, and removes it from Recents. Blocking. */
     private fun forceStopNow(app: Context, pkg: String): Boolean {
-        val out = privileged("am force-stop $pkg; pidof $pkg")
-        if (out != null) return out.isBlank()
-        try {
-            (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).killBackgroundProcesses(pkg)
-        } catch (_: Exception) {
+        if (privileged("am force-stop $pkg") == null) {
+            try {
+                (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).killBackgroundProcesses(pkg)
+            } catch (_: Exception) {
+            }
+            return false
         }
-        return false
+        Thread.sleep(300)
+        var pids = privileged("pidof $pkg").orEmpty()
+        if (pids.isNotBlank()) {
+            privileged("kill -9 $pids")
+            Thread.sleep(300)
+            pids = privileged("pidof $pkg").orEmpty()
+        }
+        taskTool(app, "remove $pkg")
+        // A home app is restarted by Android the moment it dies; that is not a failure.
+        return pids.isBlank() || pkg == homePackage(app)
     }
 
     /** Closes the selected (or auto-detected) game. [done] runs on the main thread: (success, message). */
     fun closeGame(ctx: Context, explicitPkg: String?, done: (Boolean, String) -> Unit) {
         val app = ctx.applicationContext
         Thread {
+            log.setLength(0)
             val chosen = explicitPkg?.takeIf { it.isNotBlank() } ?: target(app)
             val pkgs = if (chosen != null) listOf(chosen) else detectRunning(app)
-            finish(app, pkgs, "No app to close. Pick one in Game Closer (step 3).", done)
+            finish(app, pkgs, "No app to close. Pick one in Game Closer (step 2).", done)
         }.start()
     }
 
@@ -102,6 +134,7 @@ object Killer {
     fun closeFrontend(ctx: Context, explicitPkg: String?, done: (Boolean, String) -> Unit) {
         val app = ctx.applicationContext
         Thread {
+            log.setLength(0)
             val pkg = explicitPkg?.takeIf { it.isNotBlank() } ?: frontend(app)
             finish(app, listOfNotNull(pkg), "No frontend chosen. Open Game Closer and pick one.", done)
         }.start()
@@ -110,17 +143,37 @@ object Killer {
     private fun finish(app: Context, pkgs: List<String>, emptyMsg: String, done: (Boolean, String) -> Unit) {
         val valid = pkgs.filter { PKG_REGEX.matches(it) }
         if (valid.isEmpty()) {
+            saveLog(app)
             main.post { done(false, emptyMsg) }
             return
         }
         val failed = valid.filterNot { forceStopNow(app, it) }
+        saveLog(app)
         main.post {
             if (failed.isEmpty()) {
                 done(true, "Closed " + valid.joinToString { label(app, it) })
             } else {
-                done(false, "Couldn't fully close " + failed.joinToString { label(app, it) } + ". " + accessState())
+                done(false, "Couldn't fully close " + failed.joinToString { label(app, it) } + ". Open Game Closer > Diagnostics.")
             }
         }
+    }
+
+    private fun saveLog(app: Context) {
+        prefs(app).edit().putString("last_log", log.toString().takeLast(8000)).apply()
+    }
+
+    /** Runs a few probe commands and returns a report (blocking, call off the main thread). */
+    fun diagnostics(ctx: Context): String {
+        val app = ctx.applicationContext
+        log.setLength(0)
+        privileged("id")
+        privileged("getprop ro.product.model; getprop ro.build.version.release")
+        taskTool(app, "list")
+        val live = log.toString()
+        val last = prefs(app).getString("last_log", null) ?: "(no close has been run yet)"
+        return "PServer present: ${PServer.available()}\n" +
+            "Frontend: ${frontend(app)}\nTarget: ${target(app)}\nHome app: ${homePackage(app)}\n\n" +
+            "=== Probe ===\n$live\n=== Last close run ===\n$last"
     }
 
     /** Ends our own process so Game Closer never lingers as a "running app" in the frontend. */

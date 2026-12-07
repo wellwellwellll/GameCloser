@@ -59,6 +59,25 @@ class MainActivity : Activity() {
             Killer.closeFrontend(this, null) { _, msg -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
         }
 
+        button("Diagnostics (shows what the last close did)") {
+            Thread {
+                val report = Killer.diagnostics(this)
+                runOnUiThread {
+                    val tv = TextView(this).apply {
+                        text = report
+                        textSize = 12f
+                        setTextIsSelectable(true)
+                        setPadding(pad, pad, pad, pad)
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle("Diagnostics")
+                        .setView(ScrollView(this).apply { addView(tv) })
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            }.start()
+        }
+
         text(
             "How to use:\n" +
                 "- In your frontend, add two apps: \"Close Game\" and \"Close App\".\n" +
