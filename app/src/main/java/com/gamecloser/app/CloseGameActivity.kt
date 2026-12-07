@@ -12,7 +12,8 @@ import android.os.Bundle
 class CloseGameActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Killer.exitSoon(6000) // safety net in case a command hangs        Killer.closeGame(applicationContext, intent.getStringExtra("package")) { _, _ ->
+        Killer.exitSoon(6000) // safety net in case a command hangs
+        Killer.closeGame(applicationContext, intent.getStringExtra("package")) { _, _ ->
             Killer.exitNow()
         }
         finishAndRemoveTask()
