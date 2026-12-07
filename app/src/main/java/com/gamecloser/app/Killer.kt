@@ -102,7 +102,24 @@ object Killer {
     }
 
     /** Force-stops [pkg], makes sure no process is left, and removes it from Recents. Blocking. */
-    private fun forceStopNow(app: Context, pkg: String): Boolean {
+    private fun forceStopNow(app: Context, pkg: String, front: String?): Boolean {
+        // Fast path: ONE root run does: frontend to front -> force-stop -> remove Recents cards.
+        val frontPkg = front?.takeIf { it != pkg && PKG_REGEX.matches(it) }
+        val out = taskTool(app, "close $pkg" + (frontPkg?.let { " $it" } ?: ""))
+        if (out != null && "force=ok" in out) {
+            RecentFg.remove(app, pkg)
+            if (frontPkg != null) {
+                // Couldn't move the frontend's task directly: re-launch it on the game's screen instead.
+                Regex("""FRONTFAIL display=(\d+)""").find(out)?.let { m ->
+                    val comp = app.packageManager.getLaunchIntentForPackage(frontPkg)
+                        ?.component?.flattenToShortString()
+                    if (comp != null) privileged("am start -f 0x20000 --display ${m.groupValues[1]} -n $comp")
+                }
+            }
+            return true
+        }
+
+        // Slow path (fallback): separate commands.
         if (privileged("am force-stop $pkg") == null) {
             try {
                 (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).killBackgroundProcesses(pkg)
@@ -130,7 +147,7 @@ object Killer {
             log.setLength(0)
             val chosen = explicitPkg?.takeIf { it.isNotBlank() } ?: target(app)
             val pkgs = if (chosen != null) listOf(chosen) else detectRunning(app)
-            finish(app, pkgs, "No app to close. Pick one in Game Closer (step 2).", done)
+            finish(app, pkgs, "No app to close. Pick one in Game Closer (step 2).", done, frontend(app))
         }.start()
     }
 
@@ -140,18 +157,24 @@ object Killer {
         Thread {
             log.setLength(0)
             val pkg = explicitPkg?.takeIf { it.isNotBlank() } ?: frontend(app)
-            finish(app, listOfNotNull(pkg), "No frontend chosen. Open Game Closer and pick one.", done)
+            finish(app, listOfNotNull(pkg), "No frontend chosen. Open Game Closer and pick one.", done, null)
         }.start()
     }
 
-    private fun finish(app: Context, pkgs: List<String>, emptyMsg: String, done: (Boolean, String) -> Unit) {
+    private fun finish(
+        app: Context,
+        pkgs: List<String>,
+        emptyMsg: String,
+        done: (Boolean, String) -> Unit,
+        front: String?
+    ) {
         val valid = pkgs.filter { PKG_REGEX.matches(it) }
         if (valid.isEmpty()) {
             saveLog(app)
             main.post { done(false, emptyMsg) }
             return
         }
-        val failed = valid.filterNot { forceStopNow(app, it) }
+        val failed = valid.filterNot { forceStopNow(app, it, front) }
         saveLog(app)
         main.post {
             if (failed.isEmpty()) {
