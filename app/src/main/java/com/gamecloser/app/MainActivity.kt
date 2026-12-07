@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
@@ -15,6 +16,7 @@ class MainActivity : Activity() {
     private lateinit var accessLabel: TextView
     private lateinit var frontendLabel: TextView
     private lateinit var targetLabel: TextView
+    private lateinit var watchLabel: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,6 +52,11 @@ class MainActivity : Activity() {
             pickApp("Which app should \"Close Game\" close?", offerAuto = true) { pkg ->
                 Killer.setTarget(this, pkg)
             }
+        }
+
+        watchLabel = text("")
+        button("Enable auto-detect (accessibility, detection only)") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
 
         button("Test: close selected app") {
@@ -106,6 +113,13 @@ class MainActivity : Activity() {
         frontendLabel.text = "Frontend: " + (fe?.let { "${Killer.label(this, it)} ($it)" } ?: "not chosen")
         val tg = Killer.target(this)
         targetLabel.text = "App to close: " + (tg?.let { "${Killer.label(this, it)} ($it)" } ?: "Auto-detect running game")
+        val enabled = Settings.Secure.getString(contentResolver, "enabled_accessibility_services")
+            ?.contains("$packageName/") == true
+        watchLabel.text = if (enabled) {
+            "Auto-detect watcher: ON"
+        } else {
+            "Auto-detect watcher: OFF (turn on Game Closer in accessibility settings; on Android 13+ you may need App info > menu > Allow restricted settings first)"
+        }
     }
 
     /** Shows a list of launchable apps. [onPick] gets the package, or null if "Auto-detect" was chosen. */

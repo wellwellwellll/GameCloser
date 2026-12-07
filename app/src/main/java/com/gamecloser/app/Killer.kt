@@ -84,6 +84,9 @@ object Killer {
 
     /** The most recently used app that isn't us, the frontend or the launcher. */
     private fun detectRunning(ctx: Context): List<String> {
+        // Best source: the accessibility watcher's foreground history.
+        RecentFg.read(ctx).firstOrNull { isCandidate(ctx, it) }?.let { return listOf(it) }
+
         taskTool(ctx, "list")?.lineSequence()
             ?.mapNotNull { it.split('|').getOrNull(1) }
             ?.firstOrNull { isCandidate(ctx, it) }
@@ -115,6 +118,7 @@ object Killer {
             pids = privileged("pidof $pkg").orEmpty()
         }
         taskTool(app, "remove $pkg")
+        RecentFg.remove(app, pkg)
         // A home app is restarted by Android the moment it dies; that is not a failure.
         return pids.isBlank() || pkg == homePackage(app)
     }
@@ -172,7 +176,8 @@ object Killer {
         val live = log.toString()
         val last = prefs(app).getString("last_log", null) ?: "(no close has been run yet)"
         return "PServer present: ${PServer.available()}\n" +
-            "Frontend: ${frontend(app)}\nTarget: ${target(app)}\nHome app: ${homePackage(app)}\n\n" +
+            "Frontend: ${frontend(app)}\nTarget: ${target(app)}\nHome app: ${homePackage(app)}\n" +
+            "Foreground history (auto-detect): ${RecentFg.read(app)}\n\n" +
             "=== Probe ===\n$live\n=== Last close run ===\n$last"
     }
 
