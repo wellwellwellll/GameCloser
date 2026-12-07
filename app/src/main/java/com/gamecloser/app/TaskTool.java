@@ -12,74 +12,96 @@ import java.util.List;
  *
  *   CLASSPATH=/path/to/base.apk app_process /system/bin com.gamecloser.app.TaskTool <command> ...
  *
- *   list                                   recent tasks, most recently used first: "taskId|package|display"
- *   remove <pkg>                           delete every Recents entry of the package
- *   close <pkg> [frontendPkg [component]]  one-shot close in a single JVM start:
- *       1. if the frontend already has a window on the SAME display as the app, raise it above the app
- *          (never moves anything between screens) so the system launcher doesn't show when the app dies
- *       2. force-stop the app
- *       3. remove the app's Recents entries
+ *   list                        recent tasks, most recently used first: "taskId|package|display"
+ *   remove <pkg>                delete every Recents entry of the package
+ *   close <pkg> [frontendPkg]   one-shot close in a single JVM start:
+ *       1. if the frontend already has a window on the SAME display as the app (or as Game Closer),
+ *          raise it (never moves anything between screens) so the launcher doesn't show
+ *       2. remove the app's windows (like the app exiting itself)
+ *       3. force-stop the app
+ *
+ * IMPORTANT: the privileged service only returns the FIRST LINE of output, so everything is printed
+ * on ONE line, with " ; " between items.
  */
 public final class TaskTool {
     private TaskTool() {}
 
+    private static final StringBuilder OUT = new StringBuilder();
+
+    private static void say(String s) {
+        if (OUT.length() > 0) OUT.append(" ; ");
+        OUT.append(s);
+    }
+
     public static void main(String[] args) {
         try {
-            if (args.length == 0) {
-                System.out.println("usage: list | remove <package> | close <package> [frontend [component]]");
-                return;
+            run(args);
+        } catch (Throwable e) {
+            say("ERR " + e);
+            if (e.getCause() != null) say("CAUSE " + e.getCause());
+        }
+        System.out.println(OUT);
+    }
+
+    private static void run(String[] args) throws Exception {
+        if (args.length == 0) {
+            say("usage: list | remove <package> | close <package> [frontend]");
+            return;
+        }
+        Class<?> iface = Class.forName("android.app.IActivityTaskManager");
+        Object atm = taskService();
+        List<?> tasks = recentTasks(iface, atm);
+
+        if (args[0].equals("list")) {
+            for (Object t : tasks) say(taskId(t) + "|" + packageOf(t) + "|" + displayId(t));
+        } else if (args[0].equals("remove") && args.length > 1) {
+            removeTasks(iface, atm, tasks, args[1]);
+        } else if (args[0].equals("close") && args.length > 1) {
+            String pkg = args[1];
+            String front = args.length > 2 ? args[2] : null;
+
+            // Snapshot of every window before anything changes: task|package|display
+            StringBuilder snap = new StringBuilder();
+            for (Object t : tasks) {
+                if (snap.length() > 0) snap.append(", ");
+                snap.append(taskId(t)).append('|').append(packageOf(t)).append('|').append(displayId(t));
             }
-            Class<?> iface = Class.forName("android.app.IActivityTaskManager");
-            Object atm = taskService();
-            List<?> tasks = recentTasks(iface, atm);
+            say("tasks[" + snap + "]");
 
-            if (args[0].equals("list")) {
+            if (front != null) {
+                // The screen to protect: the one the game is on (fall back to ours).
+                int display = -1;
                 for (Object t : tasks) {
-                    System.out.println(taskId(t) + "|" + packageOf(t) + "|" + displayId(t));
+                    if (pkg.equals(packageOf(t)) && displayId(t) >= 0) {
+                        display = displayId(t);
+                        break;
+                    }
                 }
-            } else if (args[0].equals("remove") && args.length > 1) {
-                removeTasks(iface, atm, tasks, args[1]);
-            } else if (args[0].equals("close") && args.length > 1) {
-                String pkg = args[1];
-                String front = args.length > 2 ? args[2] : null;
-
-                // Snapshot of every window before anything changes (for diagnostics): task|package|display
-                for (Object t : tasks) {
-                    System.out.println("task " + taskId(t) + "|" + packageOf(t) + "|" + displayId(t));
-                }
-
-                if (front != null) {
-                    int gameDisplay = -1;
+                if (display < 0) {
                     for (Object t : tasks) {
-                        if (pkg.equals(packageOf(t)) && displayId(t) >= 0) {
-                            gameDisplay = displayId(t);
+                        if ("com.gamecloser.app".equals(packageOf(t)) && displayId(t) >= 0) {
+                            display = displayId(t);
                             break;
                         }
                     }
-                    System.out.println("game_display=" + gameDisplay);
-
-                    boolean fronted = false;
-                    for (Object t : tasks) {
-                        if (front.equals(packageOf(t))) {
-                            System.out.println("front_task " + taskId(t) + " display=" + displayId(t));
-                            if (displayId(t) == gameDisplay && moveToFront(iface, atm, taskId(t))) {
-                                System.out.println("front moved " + taskId(t));
-                                fronted = true;
-                            }
-                        }
-                    }
-                    // Never launch or move the frontend to another screen: screens stay exactly as they are.
-                    if (!fronted) System.out.println("frontend has no window on the game's screen; left untouched");
                 }
+                say("display=" + display);
 
-                // Remove the window FIRST, like the app exiting itself: whatever is underneath (the frontend)
-                // is revealed immediately. Only then kill what is left of the process.
-                removeTasks(iface, atm, tasks, pkg);
-                System.out.println("force=" + (forceStop(pkg) ? "ok" : "fail"));
+                boolean fronted = false;
+                for (Object t : tasks) {
+                    if (front.equals(packageOf(t)) && displayId(t) == display) {
+                        fronted = moveToFront(iface, atm, taskId(t));
+                        say("front task " + taskId(t) + (fronted ? " moved" : " FAILED"));
+                        if (fronted) break;
+                    }
+                }
+                // Never launch or move the frontend to another screen.
+                if (!fronted) say("frontend has no window on that screen; left untouched");
             }
-        } catch (Throwable e) {
-            System.out.println("ERR " + e);
-            if (e.getCause() != null) System.out.println("CAUSE " + e.getCause());
+
+            // Remove the window FIRST, like the app exiting itself, then kill what is left.
+            removeTasks(iface, atm, tasks, pkg);
+            say("force=" + (forceStop(pkg) ? "ok" : "fail"));
         }
     }
 
@@ -89,11 +111,11 @@ public final class TaskTool {
         for (Object t : tasks) {
             if (pkg.equals(packageOf(t))) {
                 Object ok = remove.invoke(atm, taskId(t));
-                System.out.println("removed task " + taskId(t) + " -> " + ok);
+                say("removed " + taskId(t) + "=" + ok);
                 count++;
             }
         }
-        System.out.println("removed_count=" + count);
+        say("removed_count=" + count);
     }
 
     private static Object service(String name, String stubClass) throws Exception {
@@ -124,7 +146,7 @@ public final class TaskTool {
                 }
             }
         } catch (Throwable e) {
-            System.out.println("force_err " + e + (e.getCause() != null ? " / " + e.getCause() : ""));
+            say("force_err " + e + (e.getCause() != null ? " / " + e.getCause() : ""));
         }
         return false;
     }
@@ -136,7 +158,8 @@ public final class TaskTool {
                 try {
                     m.invoke(atm, null, caller, id, 0, null);
                     return true;
-                } catch (Throwable ignored) {
+                } catch (Throwable e) {
+                    say("move_err " + e + (e.getCause() != null ? " / " + e.getCause() : ""));
                 }
             }
         }

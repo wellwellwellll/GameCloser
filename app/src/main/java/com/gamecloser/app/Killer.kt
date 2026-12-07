@@ -88,8 +88,8 @@ object Killer {
         // Best source: the accessibility watcher's foreground history.
         RecentFg.read(ctx).firstOrNull { isCandidate(ctx, it) }?.let { return listOf(it) }
 
-        taskTool(ctx, "list")?.lineSequence()
-            ?.mapNotNull { it.split('|').getOrNull(1) }
+        taskTool(ctx, "list")?.split(';')
+            ?.mapNotNull { it.trim().split('|').getOrNull(1) }
             ?.firstOrNull { isCandidate(ctx, it) }
             ?.let { return listOf(it) }
 
