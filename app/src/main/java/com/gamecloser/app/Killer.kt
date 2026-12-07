@@ -105,17 +105,15 @@ object Killer {
     private fun forceStopNow(app: Context, pkg: String, front: String?): Boolean {
         // Fast path: ONE root run does: frontend to front -> force-stop -> remove Recents cards.
         val frontPkg = front?.takeIf { it != pkg && PKG_REGEX.matches(it) }
-        val out = taskTool(app, "close $pkg" + (frontPkg?.let { " $it" } ?: ""))
+        val comp = frontPkg?.let {
+            app.packageManager.getLaunchIntentForPackage(it)?.component?.flattenToShortString()
+        }
+        val out = taskTool(
+            app,
+            "close $pkg" + (frontPkg?.let { " $it" } ?: "") + (comp?.let { " '$it'" } ?: "")
+        )
         if (out != null && "force=ok" in out) {
             RecentFg.remove(app, pkg)
-            if (frontPkg != null) {
-                // Couldn't move the frontend's task directly: re-launch it on the game's screen instead.
-                Regex("""FRONTFAIL display=(\d+)""").find(out)?.let { m ->
-                    val comp = app.packageManager.getLaunchIntentForPackage(frontPkg)
-                        ?.component?.flattenToShortString()
-                    if (comp != null) privileged("am start -f 0x20000 --display ${m.groupValues[1]} -n $comp")
-                }
-            }
             return true
         }
 
@@ -202,6 +200,20 @@ object Killer {
             "Frontend: ${frontend(app)}\nTarget: ${target(app)}\nHome app: ${homePackage(app)}\n" +
             "Foreground history (auto-detect): ${RecentFg.read(app)}\n\n" +
             "=== Probe ===\n$live\n=== Last close run ===\n$last"
+    }
+
+    /**
+     * Instantly puts the frontend back in front (from our own foreground activity, so it is allowed).
+     * Done BEFORE the game is killed, so the system launcher is never uncovered.
+     */
+    fun bringFrontendToFront(activity: android.app.Activity) {
+        val f = frontend(activity) ?: return
+        val i = activity.packageManager.getLaunchIntentForPackage(f) ?: return
+        i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            activity.startActivity(i)
+        } catch (_: Exception) {
+        }
     }
 
     /** Task-kills Game Closer right now (its accessibility watcher runs in a separate process and survives). */

@@ -5,24 +5,21 @@ import android.content.Intent;
 import android.os.IBinder;
 
 import java.lang.reflect.Method;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Helper that runs as root OUTSIDE the app, started through app_process with this APK on the classpath:
  *
  *   CLASSPATH=/path/to/base.apk app_process /system/bin com.gamecloser.app.TaskTool <command> ...
  *
- *   list                         recent tasks, most recently used first, as "taskId|package"
- *   remove <pkg>                 delete every Recents entry of the package
- *   close <pkg> [frontendPkg]    one-shot close in a single JVM start:
- *                                  1. bring the frontend's task to the front on the SAME display as the app
- *                                     (so the system launcher never flashes when the app dies)
- *                                  2. force-stop the app
- *                                  3. remove the app's Recents entries
- *
- * Talks to the system's activity services directly, which only root/system callers are allowed to do.
+ *   list                                   recent tasks, most recently used first: "taskId|package|display"
+ *   remove <pkg>                           delete every Recents entry of the package
+ *   close <pkg> [frontendPkg [component]]  one-shot close in a single JVM start:
+ *       1. make sure the frontend is in front on the SAME display as the app (move its task there, or
+ *          launch it there if it has none) so the system launcher never shows when the app dies
+ *       2. force-stop the app
+ *       3. remove the app's Recents entries
  */
 public final class TaskTool {
     private TaskTool() {}
@@ -30,7 +27,7 @@ public final class TaskTool {
     public static void main(String[] args) {
         try {
             if (args.length == 0) {
-                System.out.println("usage: list | remove <package> | close <package> [frontend]");
+                System.out.println("usage: list | remove <package> | close <package> [frontend [component]]");
                 return;
             }
             Class<?> iface = Class.forName("android.app.IActivityTaskManager");
@@ -39,31 +36,38 @@ public final class TaskTool {
 
             if (args[0].equals("list")) {
                 for (Object t : tasks) {
-                    System.out.println(taskId(t) + "|" + packageOf(t));
+                    System.out.println(taskId(t) + "|" + packageOf(t) + "|" + displayId(t));
                 }
             } else if (args[0].equals("remove") && args.length > 1) {
                 removeTasks(iface, atm, tasks, args[1]);
             } else if (args[0].equals("close") && args.length > 1) {
                 String pkg = args[1];
                 String front = args.length > 2 ? args[2] : null;
+                String component = args.length > 3 ? args[3] : null;
 
                 if (front != null) {
-                    Set<Integer> gameDisplays = new HashSet<>();
+                    int gameDisplay = -1;
                     for (Object t : tasks) {
-                        if (pkg.equals(packageOf(t))) gameDisplays.add(displayId(t));
+                        if (pkg.equals(packageOf(t)) && displayId(t) >= 0) {
+                            gameDisplay = displayId(t);
+                            break;
+                        }
                     }
-                    boolean any = false;
+                    System.out.println("game_display=" + gameDisplay);
+
+                    boolean fronted = false;
                     for (Object t : tasks) {
-                        if (front.equals(packageOf(t)) && gameDisplays.contains(displayId(t))) {
-                            any = true;
-                            if (moveToFront(iface, atm, taskId(t))) {
-                                System.out.println("front task " + taskId(t));
-                            } else {
-                                System.out.println("FRONTFAIL display=" + displayId(t));
+                        if (front.equals(packageOf(t))) {
+                            System.out.println("front_task " + taskId(t) + " display=" + displayId(t));
+                            if (displayId(t) == gameDisplay && moveToFront(iface, atm, taskId(t))) {
+                                System.out.println("front moved " + taskId(t));
+                                fronted = true;
                             }
                         }
                     }
-                    if (!any) System.out.println("front none");
+                    if (!fronted && gameDisplay >= 0 && component != null) {
+                        System.out.println("front launch rc=" + launchOnDisplay(component, gameDisplay));
+                    }
                 }
 
                 System.out.println("force=" + (forceStop(pkg) ? "ok" : "fail"));
@@ -72,6 +76,20 @@ public final class TaskTool {
         } catch (Throwable e) {
             System.out.println("ERR " + e);
             if (e.getCause() != null) System.out.println("CAUSE " + e.getCause());
+        }
+    }
+
+    /** Brings [component] to the front on [display] without waiting for the app to finish starting. */
+    private static int launchOnDisplay(String component, int display) {
+        try {
+            Process p = new ProcessBuilder(
+                    "am", "start", "-f", "0x20000", "--display", String.valueOf(display), "-n", component)
+                    .redirectErrorStream(true).start();
+            // drain output so the process can't block
+            while (p.getInputStream().read() != -1) { /* discard */ }
+            return p.waitFor(3, TimeUnit.SECONDS) ? p.exitValue() : -2;
+        } catch (Throwable e) {
+            return -1;
         }
     }
 
@@ -150,7 +168,7 @@ public final class TaskTool {
         try {
             return task.getClass().getField("displayId").getInt(task);
         } catch (Throwable e) {
-            return 0;
+            return -1;
         }
     }
 

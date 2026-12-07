@@ -59,6 +59,7 @@ class MainActivity : Activity() {
         }
 
         button("Close selected app now") {
+            Killer.bringFrontendToFront(this)
             Killer.closeGame(this, null) { _, _ ->
                 finishAndRemoveTask()
                 Killer.exitNow()

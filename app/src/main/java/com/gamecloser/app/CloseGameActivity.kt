@@ -13,6 +13,7 @@ class CloseGameActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Killer.exitSoon(6000) // safety net in case a command hangs
+        Killer.bringFrontendToFront(this) // frontend over the game BEFORE it is killed
         Killer.closeGame(applicationContext, intent.getStringExtra("package")) { _, _ ->
             Killer.exitNow()
         }
