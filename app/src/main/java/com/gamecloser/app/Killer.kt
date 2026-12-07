@@ -196,20 +196,6 @@ object Killer {
             "=== Probe ===\n$live\n=== Last close run ===\n$last"
     }
 
-    /**
-     * Instantly puts the frontend back in front (from our own foreground activity, so it is allowed).
-     * Done BEFORE the game is killed, so the system launcher is never uncovered.
-     */
-    fun bringFrontendToFront(activity: android.app.Activity) {
-        val f = frontend(activity) ?: return
-        val i = activity.packageManager.getLaunchIntentForPackage(f) ?: return
-        i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NEW_TASK)
-        try {
-            activity.startActivity(i)
-        } catch (_: Exception) {
-        }
-    }
-
     /** Task-kills Game Closer right now (its accessibility watcher runs in a separate process and survives). */
     fun exitNow() {
         Process.killProcess(Process.myPid())
