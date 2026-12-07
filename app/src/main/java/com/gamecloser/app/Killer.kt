@@ -71,7 +71,8 @@ object Killer {
                 null
             }
         }
-        log.append("[").append(via).append("] $ ").append(cmd).append('\n')
+        log.append("[").append(via).append("] $ ")
+            .append(cmd.replace(Regex("CLASSPATH='[^']*'"), "CLASSPATH=<apk>")).append('\n')
             .append(result?.take(1500) ?: "<no answer>").append('\n')
         return result
     }
@@ -178,7 +179,8 @@ object Killer {
     }
 
     private fun saveLog(app: Context) {
-        prefs(app).edit().putString("last_log", log.toString().takeLast(8000)).apply()
+        // commit() (not apply()) so it is written before Game Closer kills its own process
+        prefs(app).edit().putString("last_log", log.toString().takeLast(8000)).commit()
     }
 
     /** Runs a few probe commands and returns a report (blocking, call off the main thread). */
@@ -193,7 +195,7 @@ object Killer {
         return "PServer present: ${PServer.available()}\n" +
             "Frontend: ${frontend(app)}\nTarget: ${target(app)}\nHome app: ${homePackage(app)}\n" +
             "Foreground history (auto-detect): ${RecentFg.read(app)}\n\n" +
-            "=== Probe ===\n$live\n=== Last close run ===\n$last"
+            "=== Last close run ===\n$last\n\n=== Probe ===\n$live"
     }
 
     /** Task-kills Game Closer right now (its accessibility watcher runs in a separate process and survives). */

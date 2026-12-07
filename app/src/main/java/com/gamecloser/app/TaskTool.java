@@ -43,6 +43,11 @@ public final class TaskTool {
                 String pkg = args[1];
                 String front = args.length > 2 ? args[2] : null;
 
+                // Snapshot of every window before anything changes (for diagnostics): task|package|display
+                for (Object t : tasks) {
+                    System.out.println("task " + taskId(t) + "|" + packageOf(t) + "|" + displayId(t));
+                }
+
                 if (front != null) {
                     int gameDisplay = -1;
                     for (Object t : tasks) {
