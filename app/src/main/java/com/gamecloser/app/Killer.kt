@@ -24,16 +24,14 @@ object Killer {
 
     private val log = StringBuilder()
 
-    fun prefs(ctx: Context) = ctx.getSharedPreferences("cfg", Context.MODE_PRIVATE)
+    fun frontend(ctx: Context): String? = Cfg.get(ctx, "frontend")
 
-    fun frontend(ctx: Context): String? = prefs(ctx).getString("frontend", null)
+    fun setFrontend(ctx: Context, pkg: String) = Cfg.put(ctx, "frontend", pkg)
 
     /** App the user picked to be closed by "Close Game". null = auto-detect the running game. */
-    fun target(ctx: Context): String? = prefs(ctx).getString("target", null)
+    fun target(ctx: Context): String? = Cfg.get(ctx, "target")
 
-    fun setTarget(ctx: Context, pkg: String?) {
-        prefs(ctx).edit().apply { if (pkg == null) remove("target") else putString("target", pkg) }.apply()
-    }
+    fun setTarget(ctx: Context, pkg: String?) = Cfg.put(ctx, "target", pkg ?: "")
 
     fun label(ctx: Context, pkg: String): String = try {
         val pm = ctx.packageManager
@@ -179,8 +177,8 @@ object Killer {
     }
 
     private fun saveLog(app: Context) {
-        // commit() (not apply()) so it is written before Game Closer kills its own process
-        prefs(app).edit().putString("last_log", log.toString().takeLast(8000)).commit()
+        // written synchronously, so it is on disk before Game Closer kills its own process
+        Cfg.put(app, "last_log", log.toString().takeLast(8000))
     }
 
     /** Runs a few probe commands and returns a report (blocking, call off the main thread). */
@@ -191,7 +189,7 @@ object Killer {
         privileged("getprop ro.product.model; getprop ro.build.version.release")
         taskTool(app, "list")
         val live = log.toString()
-        val last = prefs(app).getString("last_log", null) ?: "(no close has been run yet)"
+        val last = Cfg.get(app, "last_log") ?: "(no close has been run yet)"
         return "PServer present: ${PServer.available()}\n" +
             "Frontend: ${frontend(app)}\nTarget: ${target(app)}\nHome app: ${homePackage(app)}\n" +
             "Foreground history (auto-detect): ${RecentFg.read(app)}\n\n" +
