@@ -1,7 +1,6 @@
 package com.gamecloser.app
 
 import android.content.Context
-import android.view.KeyEvent
 import java.io.File
 import java.util.Properties
 
@@ -48,28 +47,4 @@ object Cfg {
         } catch (_: Exception) {
         }
     }
-}
-
-/**
- * Button codes (like a cheat code) that close the game / the frontend while you are playing.
- * A code is an ordered list of button presses, e.g. UP UP DOWN DOWN LEFT RIGHT LEFT RIGHT B A Y X.
- */
-object Combo {
-    const val GAME = "seq_game"
-    const val FRONT = "seq_front"
-
-    /** The code is abandoned if you wait longer than this between two presses. */
-    const val GAP_MS = 3000L
-    const val MIN_LEN = 4
-    const val MAX_LEN = 24
-
-    fun get(ctx: Context, key: String): List<Int> =
-        Cfg.get(ctx, key)?.split(',')?.mapNotNull { it.trim().toIntOrNull() } ?: emptyList()
-
-    fun set(ctx: Context, key: String, seq: List<Int>) =
-        Cfg.put(ctx, key, seq.joinToString(","))
-
-    fun label(seq: List<Int>): String =
-        if (seq.isEmpty()) "not set"
-        else seq.joinToString(" > ") { KeyEvent.keyCodeToString(it).removePrefix("KEYCODE_").replace('_', ' ') }
 }
