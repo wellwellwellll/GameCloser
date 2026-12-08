@@ -50,21 +50,26 @@ object Cfg {
     }
 }
 
-/** Button combos that close the game / the frontend while you are playing. */
+/**
+ * Button codes (like a cheat code) that close the game / the frontend while you are playing.
+ * A code is an ordered list of button presses, e.g. UP UP DOWN DOWN LEFT RIGHT LEFT RIGHT B A Y X.
+ */
 object Combo {
-    const val GAME = "combo_game"
-    const val FRONT = "combo_front"
+    const val GAME = "seq_game"
+    const val FRONT = "seq_front"
 
-    /** How long the whole combo must be held before it fires. */
-    const val HOLD_MS = 1000L
+    /** The code is abandoned if you wait longer than this between two presses. */
+    const val GAP_MS = 3000L
+    const val MIN_LEN = 4
+    const val MAX_LEN = 24
 
-    fun get(ctx: Context, key: String): Set<Int> =
-        Cfg.get(ctx, key)?.split(',')?.mapNotNull { it.trim().toIntOrNull() }?.toSet() ?: emptySet()
+    fun get(ctx: Context, key: String): List<Int> =
+        Cfg.get(ctx, key)?.split(',')?.mapNotNull { it.trim().toIntOrNull() } ?: emptyList()
 
-    fun set(ctx: Context, key: String, keys: Set<Int>) =
-        Cfg.put(ctx, key, keys.sorted().joinToString(","))
+    fun set(ctx: Context, key: String, seq: List<Int>) =
+        Cfg.put(ctx, key, seq.joinToString(","))
 
-    fun label(keys: Set<Int>): String =
-        if (keys.isEmpty()) "not set"
-        else keys.joinToString(" + ") { KeyEvent.keyCodeToString(it).removePrefix("KEYCODE_").replace('_', ' ') }
+    fun label(seq: List<Int>): String =
+        if (seq.isEmpty()) "not set"
+        else seq.joinToString(" > ") { KeyEvent.keyCodeToString(it).removePrefix("KEYCODE_").replace('_', ' ') }
 }
