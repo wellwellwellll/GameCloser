@@ -54,9 +54,10 @@ class MainActivity : Activity() {
         }
 
         text(
-            "Button codes (enter in order while playing; needs the background watcher ON):\n" +
-                "  Close Game: Up Up Down Down Left Right Left Right B A Y X\n" +
-                "  Close Frontend: B A Y X Up Up Down Down Left Right Left Right",
+            "Button codes (face buttons, enter in order while playing; needs the background watcher ON):\n" +
+                "  Close Game: X X B B Y A Y A B A Y X\n" +
+                "  Close Frontend: B A Y X X X B B Y A Y A\n" +
+                "(the Up Up Down Down Left Right Left Right pattern typed on the face buttons: Up=X, Down=B, Left=Y, Right=A)",
             14f
         )
 
@@ -103,7 +104,7 @@ class MainActivity : Activity() {
                 "- \"Close Game\" silently force-stops the app from step 2 (remembered until you change it).\n" +
                 "- \"Close App\" silently force-stops your frontend.\n" +
                 "- Both are invisible, never open Settings, and Game Closer exits right after.\n" +
-                "- Button codes: while playing, enter the code in order (no other gamepad button in between, under 3 seconds per press) to close the game or the frontend with no menu. You feel one short buzz when it is recognised. Needs the background watcher turned on.\n\n" +
+                "- Button codes: while playing, enter the face-button code listed above in order (no other gamepad button in between, under 3 seconds per press) to close the game or the frontend with no menu. You feel one short buzz when it is recognised. Needs the background watcher turned on.\n\n" +
                 "Works on AYN Odin/Thor firmware with no setup, or on any rooted device.\n" +
                 "If your frontend is also your home launcher, Android may restart it right after Close App.\n\n" +
                 "Intents for frontends that support them:\n" +
