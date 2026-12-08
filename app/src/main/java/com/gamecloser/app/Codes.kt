@@ -8,8 +8,7 @@ import android.view.KeyEvent
  *   Close Game:     Up Up Down Down Left Right Left Right  B A Y X
  *   Close Frontend: B A Y X  Up Up Down Down Left Right Left Right
  *
- * Some handhelds report the face buttons swapped (A<->B, X<->Y) compared with their printed labels,
- * so each code also matches its swapped-layout version.
+ * Face buttons are matched in every Nintendo/Xbox mapping variant (see [variant]).
  */
 object Codes {
     private const val UP = KeyEvent.KEYCODE_DPAD_UP
@@ -24,21 +23,32 @@ object Codes {
     private val dpadPart = listOf(UP, UP, DOWN, DOWN, LEFT, RIGHT, LEFT, RIGHT)
     private val facePart = listOf(B, A, Y, X)
 
-    private fun swapped(seq: List<Int>) = seq.map {
+    /**
+     * The Thor has a Nintendo layout (A right, B bottom, X top, Y left). Depending on how its firmware reports the
+     * face buttons, A and B may arrive swapped, X and Y may arrive swapped, or both, so all four mappings are accepted.
+     */
+    private fun variant(seq: List<Int>, swapAB: Boolean, swapXY: Boolean) = seq.map {
         when (it) {
-            A -> B
-            B -> A
-            X -> Y
-            Y -> X
+            A -> if (swapAB) B else A
+            B -> if (swapAB) A else B
+            X -> if (swapXY) Y else X
+            Y -> if (swapXY) X else Y
             else -> it
         }
     }
 
+    private fun variants(seq: List<Int>): List<List<Int>> = listOf(
+        variant(seq, false, false),
+        variant(seq, true, true),
+        variant(seq, true, false),
+        variant(seq, false, true)
+    ).distinct()
+
     private val game = dpadPart + facePart
     private val front = facePart + dpadPart
 
-    val GAME: List<List<Int>> = listOf(game, swapped(game))
-    val FRONT: List<List<Int>> = listOf(front, swapped(front))
+    val GAME: List<List<Int>> = variants(game)
+    val FRONT: List<List<Int>> = variants(front)
 
     /** Every button that appears in a code. */
     val KEYS: Set<Int> = (GAME + FRONT).flatten().toSet()

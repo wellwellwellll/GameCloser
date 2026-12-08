@@ -56,7 +56,7 @@ object Killer {
     }
 
     /** Runs a command as root. null = no privileged backend answered. Everything is logged. */
-    private fun privileged(cmd: String): String? {
+    private fun privileged(cmd: String, cap: Int = 1500): String? {
         var result = PServer.exec(cmd)
         var via = "PServer"
         if (result == null) {
@@ -71,7 +71,7 @@ object Killer {
         }
         log.append("[").append(via).append("] $ ")
             .append(cmd.replace(Regex("CLASSPATH='[^']*'"), "CLASSPATH=<apk>")).append('\n')
-            .append(result?.take(1500) ?: "<no answer>").append('\n')
+            .append(result?.take(cap) ?: "<no answer>").append('\n')
         return result
     }
 
@@ -161,6 +161,7 @@ object Killer {
     ) {
         val valid = pkgs.filter { PKG_REGEX.matches(it) }
         if (valid.isEmpty()) {
+            log.append("nothing to close: ").append(emptyMsg).append('\n')
             saveLog(app)
             main.post { done(false, emptyMsg) }
             return
@@ -188,11 +189,17 @@ object Killer {
         privileged("id")
         privileged("getprop ro.product.model; getprop ro.build.version.release")
         taskTool(app, "list")
+        // Which input devices exist and what they can report (d-pad as keys or as a hat axis, etc.)
+        privileged("cat /proc/bus/input/devices | tr '\\n' '|'", 4000)
         val live = log.toString()
         val last = Cfg.get(app, "last_log") ?: "(no close has been run yet)"
+        val watcher = Cfg.get(app, "svc_info") ?: "watcher has not connected yet (is it turned on?)"
+        val keys = Cfg.get(app, "key_log") ?: "no gamepad button has reached the watcher yet"
+        val code = Cfg.get(app, "code_log") ?: "no button code recognised yet"
         return "PServer present: ${PServer.available()}\n" +
             "Frontend: ${frontend(app)}\nTarget: ${target(app)}\nHome app: ${homePackage(app)}\n" +
             "Foreground history (auto-detect): ${RecentFg.read(app)}\n\n" +
+            "=== Button watcher ===\nService: $watcher\nCode: $code\nLast presses it saw:\n$keys\n\n" +
             "=== Last close run ===\n$last\n\n=== Probe ===\n$live"
     }
 

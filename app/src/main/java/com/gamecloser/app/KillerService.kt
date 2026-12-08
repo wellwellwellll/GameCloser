@@ -1,10 +1,14 @@
 package com.gamecloser.app
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Runs in its own process (":watch") so Game Closer exiting after a close never stops it.
@@ -12,7 +16,8 @@ import android.view.accessibility.AccessibilityEvent
  *  1. Remembers which apps were last in the foreground, so "Close Game" can auto-detect the running game.
  *  2. Watches for the two built-in button codes (see [Codes]) and runs Close Game / Close Frontend from
  *     inside a running game. A code only counts if the presses are in order with no other gamepad button in
- *     between. Nothing is stored or logged, and every button is passed straight through to the game untouched.
+ *     between. Every button is passed straight through to the game untouched. Only the names of the last 16
+ *     gamepad buttons are kept (for the Diagnostics screen); keyboards and other keys are not looked at at all.
  *
  * It never clicks, types or changes anything on screen.
  */
@@ -22,6 +27,33 @@ class KillerService : AccessibilityService() {
     /** Recent presses of gamepad buttons; -1 stands for "some other gamepad button" (it breaks a code). */
     private val buffer = ArrayList<Int>()
     private var lastPressAt = 0L
+
+    // For the Diagnostics screen only: the last few gamepad buttons the watcher received (names only).
+    private val seen = ArrayList<String>()
+    private var seenCount = 0L
+
+    private fun clock() = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+
+    override fun onServiceConnected() {
+        try {
+            // Make sure button events are requested even if the system cached an older service config.
+            serviceInfo = serviceInfo?.apply { flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS }
+        } catch (_: Throwable) {
+        }
+        val f = serviceInfo?.flags ?: 0
+        val filter = (f and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS) != 0
+        Cfg.put(this, "svc_info", "connected at ${clock()}, button filter on: $filter")
+    }
+
+    private fun note(event: KeyEvent) {
+        seenCount++
+        seen.add(KeyEvent.keyCodeToString(event.keyCode).removePrefix("KEYCODE_"))
+        while (seen.size > 16) seen.removeAt(0)
+        val dev = try { event.device?.name } catch (_: Throwable) { null }
+        Cfg.put(this, "key_log",
+            "total seen: $seenCount, source 0x${Integer.toHexString(event.source)}, device: $dev\n" +
+                seen.joinToString(" "))
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
@@ -38,6 +70,7 @@ class KillerService : AccessibilityService() {
         val code = event.keyCode
         val inCode = code in Codes.KEYS
         if (!inCode && !isGamepadKey(code)) return false // keyboard etc.: not looked at at all
+        note(event)
 
         val now = System.currentTimeMillis()
         if (now - lastPressAt > Codes.GAP_MS) buffer.clear()
@@ -50,6 +83,7 @@ class KillerService : AccessibilityService() {
         val closeFront = !closeGame && Codes.FRONT.any { endsWith(it) }
         if (closeGame || closeFront) {
             buffer.clear()
+            Cfg.put(this, "code_log", "${clock()}: recognised " + (if (closeGame) "CLOSE GAME" else "CLOSE FRONTEND"))
             buzz()
             if (closeGame) Killer.closeGame(this, null) { _, _ -> }
             else Killer.closeFrontend(this, null) { _, _ -> }
