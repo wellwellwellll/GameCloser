@@ -3,15 +3,12 @@ package com.gamecloser.app
 import android.view.KeyEvent
 
 /**
- * The two built-in button codes, entered one press after another while playing, using only the face buttons
- * (the Thor's d-pad is not visible to the button watcher, but the face buttons are).
+ * The two built-in button codes, entered one press after another while playing:
  *
- * The classic Up Up Down Down Left Right Left Right pattern is typed on the face buttons in their Nintendo-layout
- * positions: Up = X (top), Down = B (bottom), Left = Y (left), Right = A (right).
+ *   Close Game:     L1 R1 L1 R1  B A Y X
+ *   Close Frontend: B A Y X  L1 R1 L1 R1
  *
- *   Close Game:     X X B B Y A Y A  B A Y X
- *   Close Frontend: B A Y X  X X B B Y A Y A
- *
+ * (The Thor's d-pad is not visible to the button watcher, so the codes use the shoulder and face buttons.)
  * Face buttons are matched in every Nintendo/Xbox mapping variant (see [variant]).
  */
 object Codes {
@@ -20,8 +17,11 @@ object Codes {
     private const val X = KeyEvent.KEYCODE_BUTTON_X
     private const val Y = KeyEvent.KEYCODE_BUTTON_Y
 
-    // Up Up Down Down Left Right Left Right, on the face buttons (Up=X, Down=B, Left=Y, Right=A)
-    private val konamiPart = listOf(X, X, B, B, Y, A, Y, A)
+    private const val L1 = KeyEvent.KEYCODE_BUTTON_L1
+    private const val R1 = KeyEvent.KEYCODE_BUTTON_R1
+
+    // left shoulder, right shoulder, left shoulder, right shoulder
+    private val shoulderPart = listOf(L1, R1, L1, R1)
     private val facePart = listOf(B, A, Y, X)
 
     /**
@@ -45,8 +45,8 @@ object Codes {
         variant(seq, false, true)
     ).distinct()
 
-    private val game = konamiPart + facePart
-    private val front = facePart + konamiPart
+    private val game = shoulderPart + facePart
+    private val front = facePart + shoulderPart
 
     val GAME: List<List<Int>> = variants(game)
     val FRONT: List<List<Int>> = variants(front)
@@ -54,7 +54,7 @@ object Codes {
     /** Every button that appears in a code. */
     val KEYS: Set<Int> = (GAME + FRONT).flatten().toSet()
 
-    const val LENGTH = 12
+    const val LENGTH = 8
 
     /** The code is abandoned if you wait longer than this between two presses. */
     const val GAP_MS = 3000L
